@@ -1,98 +1,157 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
+import { router, useFocusEffect } from 'expo-router';
+
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import { UserCard } from '@/components/users/user-card';
+import { getUserUiColors } from '@/components/users/user-theme';
+import { UserToolbar } from '@/components/users/user-toolbar';
+import { loadUsers } from '@/data/users';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+import type { User } from '@/types/User';
+
+function matchesQuery(user: User, query: string) {
+  const trimmedQuery = query.trim();
+
+  if (!trimmedQuery) {
+    return true;
+  }
+
+  const normalizedQuery = trimmedQuery.toLowerCase();
+  const normalizedPhoneQuery = trimmedQuery.replace(/\D/g, '');
+  const hasPhoneQuery = normalizedPhoneQuery.length > 0;
+
+  return (
+    user.fullName.toLowerCase().includes(normalizedQuery) ||
+    user.email.toLowerCase().includes(normalizedQuery) ||
+    (hasPhoneQuery && user.phoneNumber.replace(/\D/g, '').includes(normalizedPhoneQuery))
+  );
+}
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const colorScheme = useColorScheme();
+  const colors = getUserUiColors(colorScheme);
+  const [users, setUsers] = useState<User[]>([]);
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true;
+
+      async function fetchUsers() {
+        try {
+          setLoading(true);
+          setError(null);
+          const storedUsers = await loadUsers();
+
+          if (isActive) {
+            setUsers(storedUsers);
+          }
+        } catch {
+          if (isActive) {
+            setError('Unable to load users right now.');
+          }
+        } finally {
+          if (isActive) {
+            setLoading(false);
+          }
+        }
+      }
+
+      void fetchUsers();
+
+      return () => {
+        isActive = false;
+      };
+    }, [])
+  );
+
+  const filteredUsers = users.filter((user) => matchesQuery(user, query));
+
+  return (
+    <ThemedView style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.toolbarBackground, { backgroundColor: colors.background }]}>
+        <View style={styles.toolbarContent}>
+          <UserToolbar
+            query={query}
+            onQueryChange={setQuery}
+            onPressAdd={() => router.push('/users/add' as never)}
+            userCount={users.length}
+          />
+        </View>
+      </View>
+      <FlatList
+        data={filteredUsers}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => (
+          <UserCard
+            user={item}
+            onPress={() => router.push({ pathname: '/users/[id]', params: { id: item.id } } as never)}
+          />
+        )}
+        ListEmptyComponent={
+          <View style={styles.emptyState}>
+            {loading ? (
+              <ActivityIndicator size="large" color={colors.accent} />
+            ) : (
+              <>
+                <ThemedText type="subtitle" style={styles.emptyTitle}>
+                  {error ? 'Could not load users' : query.trim() ? 'No matches found' : 'No users yet'}
+                </ThemedText>
+                <ThemedText style={[styles.emptyCopy, { color: colors.muted }]}>
+                  {error
+                    ? error
+                    : query.trim()
+                      ? 'Try a different name, email, or phone number.'
+                      : 'Use the plus button to add your first user.'}
+                </ThemedText>
+              </>
+            )}
+          </View>
+        }
+        contentContainerStyle={styles.listContent}
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        showsVerticalScrollIndicator={false}
+      />
+    </ThemedView>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
+  container: {
+    flex: 1,
+  },
+  toolbarBackground: {
+    width: '100%',
+    paddingTop: 20,
+    paddingBottom: 14,
+  },
+  toolbarContent: {
+    paddingHorizontal: 20,
+  },
+  listContent: {
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 28,
+  },
+  separator: {
+    height: 12,
+  },
+  emptyState: {
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'center',
+    paddingVertical: 56,
+    gap: 10,
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
+  emptyTitle: {
+    textAlign: 'center',
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  emptyCopy: {
+    textAlign: 'center',
+    maxWidth: 300,
   },
 });
